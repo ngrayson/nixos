@@ -12,8 +12,8 @@
 #
 # If `~/.local/share/albert/python/plugins` or `.../venv` exists as a *file* (or a broken symlink),
 # Albert/Qt may error when treating those paths (e.g. “could not be opened: it is a folder instead of a file”).
-# The activation step below normalises layout: `plugins` is always a directory; a bogus `venv` file is removed
-# so Albert can recreate the virtualenv.
+# The activation step below normalises layout: `plugins` is always a directory; a bogus `venv` file, or a venv
+# whose interpreter was garbage-collected, is removed so Albert can recreate the virtualenv.
 {
   lib,
   config,
@@ -138,6 +138,9 @@ in {
       rm -f "$_albert_venv"
     elif [ -e "$_albert_venv" ] && [ ! -d "$_albert_venv" ]; then
       rm -f "$_albert_venv"
+    elif [ -d "$_albert_venv" ] && [ ! -e "$_albert_venv/bin/python3" ]; then
+      # Interpreter GC'd: Albert only resets the venv when the Python *version* changes.
+      $DRY_RUN_CMD rm -rf "$_albert_venv"
     fi
 
     _albert_ensure_section() {
