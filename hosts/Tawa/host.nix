@@ -30,6 +30,9 @@
   # autoloaded; GE-Proton11 enables it by default (opt out: PROTON_NO_NTSYNC=1)
   # once /dev/ntsync exists.
   boot.kernelModules = ["ntsync"];
+  # The 990 PRO dropped off the bus with zero drive-side errors and took root with it
+  # (card tawa-panicked-when-its-root-nvme-dropped-off-the-bus); APST off rules out a PS3/PS4 wake stall.
+  boot.kernelParams = ["nvme_core.default_ps_max_latency_us=0"];
   programs.gamemode.enable = true;
   # While a game holds gamemode, freeze the screen warmth instead of letting the
   # 30s scheduler push mid-match (each CTM push is a frame hitch; see
