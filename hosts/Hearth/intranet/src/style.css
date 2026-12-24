@@ -666,6 +666,34 @@ section h3 {
   color: var(--strong);
 }
 
+/* 6x2 so all 12 hours show without scrolling; .forecast-strip is 3x card-body
+   size and would overflow the modal. */
+.forecast-hours {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--chrome) 80%, transparent);
+  list-style: none;
+}
+
+.forecast-hours li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.forecast-hour {
+  color: var(--strong);
+}
+
+.forecast-precip {
+  opacity: 0.6;
+}
+
 .forecast-days {
   margin: 0;
   padding: 0;
