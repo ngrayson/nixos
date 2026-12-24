@@ -205,6 +205,16 @@
           touch "$out"
         '';
 
+      # The Hearthchime weather heads-up (hosts/Hearth/weather-alert.py): hour
+      # ranges from the hourly forecast, past hours dropped; no network.
+      hearth-weather-alert-tests =
+        pkgs.runCommand "hearth-weather-alert-tests" {
+          nativeBuildInputs = [pkgs.python3];
+        } ''
+          python3 -W error ${./tests/hearth-weather-alert/test_alert.py} ${./hosts/Hearth/weather-alert.py}
+          touch "$out"
+        '';
+
       # Scrying Orb inbox/due-date parsing (pkgs/scry/task.mjs); no network.
       scry-task-tests =
         pkgs.runCommand "scry-task-tests" {
