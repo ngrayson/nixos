@@ -1,6 +1,6 @@
 ---
 name: convey-her
-description: Nick's overlay on upstream conveyor-local-loop (1.0.4) for the WizOs repo — the same serial local card loop, executing each card via conveyor-build, with five amendments. (1) A loop-opened PR is merged to dev in the iteration that finds it green — this overrides upstream's never-merge-your-own-PR rule; only one may stay open awaiting the loop's own work, every open PR needs a named blocker, and PRs parked on the user do not count. (2) A card touching hosts/Hearth or hosts/Go3 is verified by actually running hearth-deploy switch / go3-deploy switch, not a build. (3) The loop ends its turn at card boundaries so the user has a window to /compact. (4) Pacing survives a scheduler that lets you down in either direction — a denied CronCreate falls back to ScheduleWakeup, and an armed-but-never-fired wakeup is detected and replaced with a background-sleep pacer; an idle loop waits on a persistent conveyor-wait Monitor with only an hourly heartbeat, not a timer. (5) The WizOs card-hygiene rules — file a bug as a card the moment it's noticed, falsify a cause before asserting it, and the create_task parameter gotchas. Use when the user says "/convey-her". For the unmodified loop use conveyor-local-loop; for exactly one card or one pack use conveyor-build.
+description: Nick's overlay on upstream conveyor-local-loop (1.0.4) for the WizOs repo — the same serial local card loop, executing each card via conveyor-build, with five amendments. (1) A loop-opened PR is merged to dev in the iteration that finds it green — this overrides upstream's never-merge-your-own-PR rule; only one may stay open awaiting the loop's own work, every open PR needs a named blocker, and PRs parked on the user do not count. (2) A card touching hosts/Hearth or hosts/Go3 is verified by actually running hearth-deploy switch / go3-deploy switch, not a build. (3) The loop ends its turn at card boundaries so the user has a window to /compact. (4) Pacing survives a scheduler that lets you down in either direction — a denied CronCreate falls back to ScheduleWakeup, and an armed-but-never-fired wakeup is detected and replaced with a background-sleep pacer; an idle loop waits on a background conveyor-wait task with only an hourly heartbeat, not a timer. (5) The WizOs card-hygiene rules — file a bug as a card the moment it's noticed, falsify a cause before asserting it, and the create_task parameter gotchas. Use when the user says "/convey-her". For the unmodified loop use conveyor-local-loop; for exactly one card or one pack use conveyor-build.
 ---
 
 # Convey-Her
@@ -153,10 +153,13 @@ every ~25 minutes to find nothing. The idle tier (queue enumerated empty this
 iteration, every loop PR green or parked on the user) therefore works like
 `conveyor-plan-watch` step 5:
 
-- **The wake is a `Monitor` watch**, not a timed sleep. Arm it with
-  `timeout_ms: 1800000` around a loop that re-arms itself silently on timeout
-  and **ends at the first event** (credentials, stdin and the seed-line check
-  are explained in the section after next):
+- **The wake is a background-task watch**, not a timed sleep. Arm it as a
+  `Bash` with `run_in_background: true` around a loop that re-arms itself
+  silently on timeout and **ends at the first event or failure** (credentials,
+  stdin and the seed-line check are explained in the section after next). Not
+  a `Monitor`: its 30-minute cap woke the session every half hour for nothing,
+  and a background task's output only reaches the session when it ends, which
+  is why `DIED` exits instead of retrying:
 
   ```bash
   set -a; . "$HOME/.config/conveyor/env"; set +a
@@ -168,14 +171,15 @@ iteration, every loop PR green or parked on the user) therefore works like
     case "$out" in
       *'"reason":"event"'*)   echo "$out"; exit 0 ;;
       *'"reason":"timeout"'*) : ;;
-      *) echo "conveyor-wait DIED exit=$rc: ${out: -200}"; sleep 120 ;;
+      *) echo "conveyor-wait DIED exit=$rc: ${out: -200}"; exit 1 ;;
     esac
   done
   ```
 
-  An `event` line wakes the session within seconds: run a normal iteration
-  (the payload is advisory — re-enumerate). A `DIED` line is a broken watch:
-  fix it, do not fall back to timers.
+  The task completing with an `event` line wakes the session within seconds:
+  run a normal iteration (the payload is advisory — re-enumerate). Completing
+  with a `DIED` line is a broken watch: fix it and re-arm, do not fall back to
+  timers.
 - **The watch exists only while the loop has no card in hand.** Nick,
   2026-09-28: *"only one card at a time (we are currently working on this
   card already, so no need to keep checking now)"* — after the watch kept
@@ -184,13 +188,9 @@ iteration, every loop PR green or parked on the user) therefore works like
   event mid-card is only an interruption. Hence the `exit 0` on the first
   event, and: **`TaskStop` the watch the moment a card is claimed** (whether
   the claim came from an event, the heartbeat, or Nick in the session), and
-  **do not re-arm it on expiry while a card is in hand.** Re-arm only when the
+  **do not re-arm it while a card is in hand.** Re-arm only when the
   iteration ends idle (queue enumerated, nothing claimable). Cards that
   arrived meanwhile are still Open then and are found by that enumeration.
-- **Monitor expiry is a re-arm, not an iteration** — while idle. The tool caps
-  a monitor at 30 minutes and sends an expiry notice. On that notice, if no
-  card is in hand, run the liveness check, re-arm, and end the turn with `noop: true` — no queue scan, no card
-  reads. Everything that could have changed the queue arrives as an event.
 - **The only timed wake is an hourly heartbeat**: the Rule C background
   `sleep 3600; echo LOOP-WAKE` plus `ScheduleWakeup(3600)`. It exists for the
   one thing the watch cannot see — **a chat reply that un-parks a card that is
@@ -307,7 +307,7 @@ had. Isolated: `conveyor-wait --timeout 5 </dev/null` → `interrupted` at once;
 `sleep 20 | conveyor-wait --timeout 5` → subscribes and times out correctly.
 
 So **source the env file AND hold stdin open** when arming the watch — the
-Monitor loop in *Idle means a standing watch* does both; its core is:
+loop in *Idle means a standing watch* does both; its core is:
 
 ```bash
 set -a; . "$HOME/.config/conveyor/env"; set +a
@@ -336,7 +336,7 @@ the same shape and cites this section; when this changes, that changes.
 
 **Then verify it armed, before saying so** — about 25 s after arming (npx
 needs a moment), confirm `pgrep -af 'conveyor-wait' | grep -c '^[0-9]* node '`
-is ≥ 1 and read the Monitor's output file. Both failures are invisible from
+is ≥ 1 and read the task's output file. Both failures are invisible from
 the outside: the loop still holds its heartbeat, so it keeps iterating and
 merely stops noticing new cards until the next one — up to an hour late now
 that idling is heartbeat-only. The check is not "an output file exists" — a watch that printed

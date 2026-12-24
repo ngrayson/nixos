@@ -1,6 +1,6 @@
 ---
 name: convey-her-watch
-description: Event-driven build watch for the WizOs repo — the convey-her rules without /loop or timed wakeups. Builds any claimable Open card in this session, then idles on a conveyor-wait Monitor that wakes the session the moment an implementation card enters Open (mine or unclaimed), and is switched off while a card is in hand. Run as "/convey-her-watch" (no /loop). Use when the user says "/convey-her-watch" or wants Open cards built as they appear, paired live in this session. For planning use conveyor-plan-watch; for the timer-paced loop use convey-her.
+description: Event-driven build watch for the WizOs repo — the convey-her rules without /loop or timed wakeups. Builds any claimable Open card in this session, then idles on a background conveyor-wait task that wakes the session the moment an implementation card enters Open (mine or unclaimed), and is switched off while a card is in hand. Run as "/convey-her-watch" (no /loop). Use when the user says "/convey-her-watch" or wants Open cards built as they appear, paired live in this session. For planning use conveyor-plan-watch; for the timer-paced loop use convey-her.
 ---
 
 # Convey-Her Watch
@@ -35,8 +35,8 @@ enumerate the Open queue with `typeFilters: ["task", "incident",
 
 ## Idle: arm the watch
 
-One `Monitor`, `timeout_ms: 1800000`, that re-arms silently on timeout and
-**exits at the first event**:
+One background `Bash` (`run_in_background: true`) that re-arms silently on
+timeout and **exits at the first event or failure**:
 
 ```bash
 set -a; . "$HOME/.config/conveyor/env"; set +a
@@ -48,17 +48,25 @@ while true; do
   case "$out" in
     *'"reason":"event"'*)   echo "$out"; exit 0 ;;
     *'"reason":"timeout"'*) : ;;
-    *) echo "conveyor-wait DIED exit=$rc: ${out: -200}"; sleep 120 ;;
+    *) echo "conveyor-wait DIED exit=$rc: ${out: -200}"; exit 1 ;;
   esac
 done
 ```
+
+Not a `Monitor`: the tool caps a monitor at 30 minutes, so every idle half
+hour woke the session for an expiry notice and a re-arm that changed nothing
+(Nick, 2026-11-18: *"most events should be push based rather than polling"*).
+A background task has no cap and its completion notification is the only
+wake. That is also why `DIED` must `exit 1` rather than retry: a background
+task's output reaches the session only when it ends, so a retrying loop would
+fail silently forever.
 
 Why the env source, the process-substitution stdin and the unredirected stderr
 are all mandatory is in convey-her, *The board-event wake needs credentials
 this repo hides, and an open stdin*. The same liveness check applies, about 25
 s after arming: a live `node …/conveyor-wait` with `--statuses Open` (the
 plan-watch agent's `--statuses Planning` watch does not count) AND a `Seeded N
-card(s)` (or older `Watching N card(s)`) line in the Monitor's output file:
+card(s)` (or older `Watching N card(s)`) line in the task's output file:
 `grep -E '(Seeded|Watching) [0-9]+ card'`. Never report the watch as running on
 the strength of having launched it. Before arming, make sure no Open watch is
 already live — never two.
@@ -68,14 +76,11 @@ loop-opened PRs with each one's blocker (amendment 1's "say the number").
 
 ## Wakes
 
-- **Monitor event** (`"reason":"event"`) → the watch has exited on its own.
-  Run *Start*. The payload card is advisory; re-enumerate.
-- **Monitor expiry notice** → if no card is in hand, run the liveness check,
-  re-arm, and end the turn — no queue scan. Every 30-minute expiry doubles as
-  the heartbeat that proves the watch is still alive, which is why no timed
-  heartbeat is needed.
-- **`DIED` line** → a broken watch: fix it (credentials, stdin, npx), do not
-  fall back to timers.
+- **Task completes with an event** (`"reason":"event"`, exit 0) → run
+  *Start*. The payload card is advisory; re-enumerate.
+- **Task completes with a `DIED` line** (exit 1) → a broken watch: fix it
+  (credentials, stdin, npx) and re-arm; do not fall back to timers. Any other
+  completion (killed, no output) is the same: run the liveness check, re-arm.
 - **Nick in the session** → do what he asks. A chat reply that un-parks a card
   already in Open is invisible to the watch (nothing *enters* the lane), so
   when he says he answered a card, run *Start*.
@@ -86,7 +91,7 @@ WIP is 1, so an event mid-card can only interrupt (Nick, 2026-09-28: *"only
 one card at a time … no need to keep checking now"*). The moment a card is
 claimed — by an event, at *Start*, or because Nick picked it — `TaskStop` any
 Open watch and confirm with the liveness check that none is left. Do not
-re-arm on expiry while a card is in hand. Cards that arrive meanwhile stay Open
+re-arm while a card is in hand. Cards that arrive meanwhile stay Open
 and are found at the next *Start*.
 
 ## Card boundary
