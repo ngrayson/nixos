@@ -150,6 +150,8 @@ ShellRoot {
 			return bin ? String(bin).replace(/^\./, "").replace(/-wrapped$/, "") : (n.properties["application.name"] || n.name);
 		}))]
 	readonly property bool micActive: micPresent && micUsers.length > 0
+	readonly property bool micMutedInUse: micMuted && micActive
+	onMicMutedInUseChanged: if (micMutedInUse) micMutedNotify.restart()
 
 	PwObjectTracker {
 		// PwNode.audio properties are invalid until their parent node is bound.
@@ -922,6 +924,15 @@ ShellRoot {
 		profileNotify.running = true;
 	}
 
+	function notifyMicMutedInUse(): void {
+		micMutedNotifyProc.command = [
+			"notify-send", "-e", "-a", "Microphone",
+			"-h", "string:x-dunst-stack-tag:qs-mic-muted",
+			"Microphone muted", micUsers.join(", ") + " is listening, but the mic is muted"
+		];
+		micMutedNotifyProc.running = true;
+	}
+
 	function networkIcon(): string {
 		if (networkKind === "wired")
 			return String.fromCodePoint(0xF0200); // nf-md-ethernet
@@ -1408,6 +1419,18 @@ ShellRoot {
 
 	Process {
 		id: profileNotify
+		running: false
+	}
+
+	Timer {
+		id: micMutedNotify
+		interval: 1500 // PipeWire streams flicker while an app negotiates; only toast if still true
+		repeat: false
+		onTriggered: if (shellRoot.micMutedInUse) shellRoot.notifyMicMutedInUse()
+	}
+
+	Process {
+		id: micMutedNotifyProc
 		running: false
 	}
 
