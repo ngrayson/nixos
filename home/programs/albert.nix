@@ -54,34 +54,8 @@
         text = text[:start] + body + text[end:]
     open(path, "w", encoding="utf-8").write(text)
   '';
-in {
-  # Systemd user unit rather than a Hyprland `exec-once`. exec-once pinned Albert to the store path
-  # current at session start, so a rebuild never picked up a new build (including the unstable
-  # overlay in common/system.nix) and a crash left no launcher until the next login. `ALT, Space`
-  # runs `albert toggle`, which reaches this instance over D-Bus, so the keybind is unaffected.
-  # Starts after the activation block below, which seeds ~/.config/albert/config and the plugin dirs.
-  systemd.user.services.albert = {
-    Unit = {
-      Description = "Albert launcher";
-      After = ["graphical-session.target"];
-      PartOf = ["graphical-session.target"];
-      ConditionEnvironment = "WAYLAND_DISPLAY";
-    };
-    Service = {
-      ExecStart = lib.getExe pkgs.albert;
-      # Apps started from Albert (Firefox, Discord, …) stay in this cgroup.
-      # Default KillMode=control-group then murders them on `restart` or when
-      # HM rewrites the unit during switch.
-      KillMode = "process";
-      Restart = "on-failure";
-      RestartSec = 5;
-    };
-    Install.WantedBy = ["graphical-session.target"];
-  };
-
-  xdg.dataFile."albert/widgetsboxmodel/themes/${themeName}.ini" = {
-    force = true;
-    text = ''
+  # A real file, not an HM symlink: Albert 35 lists themes with QDir::NoSymLinks.
+  themeIni = pkgs.writeText "albert-${themeName}.ini" ''
       ; ${themeName} — generated from home/theme. Reload Albert after switch.
 
       [palette]
@@ -114,8 +88,32 @@ in {
       action_item_selection_border_brush=transparent
       action_item_selection_text_color=${hx.onAccent}
       action_item_text_color=${hx.text}
-    '';
+  '';
+in {
+  # Systemd user unit rather than a Hyprland `exec-once`. exec-once pinned Albert to the store path
+  # current at session start, so a rebuild never picked up a new build (including the unstable
+  # overlay in common/system.nix) and a crash left no launcher until the next login. `ALT, Space`
+  # runs `albert toggle`, which reaches this instance over D-Bus, so the keybind is unaffected.
+  # Starts after the activation block below, which seeds ~/.config/albert/config and the plugin dirs.
+  systemd.user.services.albert = {
+    Unit = {
+      Description = "Albert launcher";
+      After = ["graphical-session.target"];
+      PartOf = ["graphical-session.target"];
+      ConditionEnvironment = "WAYLAND_DISPLAY";
+    };
+    Service = {
+      ExecStart = lib.getExe pkgs.albert;
+      # Apps started from Albert (Firefox, Discord, …) stay in this cgroup.
+      # Default KillMode=control-group then murders them on `restart` or when
+      # HM rewrites the unit during switch.
+      KillMode = "process";
+      Restart = "on-failure";
+      RestartSec = 5;
+    };
+    Install.WantedBy = ["graphical-session.target"];
   };
+
 
   home.activation.albertPythonPlugins = lib.hm.dag.entryAfter ["writeBoundary"] ''
     _albert_cfg="${cfg}"
@@ -153,6 +151,10 @@ in {
     _albert_ensure_section "python.firefox"
     _albert_ensure_section "python.kill"
     _albert_ensure_section "python.wikipedia"
+
+    _albert_theme="${config.home.homeDirectory}/.local/share/albert/widgetsboxmodel/themes/${themeName}.ini"
+    $DRY_RUN_CMD rm -f "$_albert_theme"
+    $DRY_RUN_CMD install -Dm644 ${themeIni} "$_albert_theme"
 
     $DRY_RUN_CMD ${lib.getExe pkgs.python3} ${upsertIni} "$_albert_cfg" widgetsboxmodel darkTheme ${lib.escapeShellArg themeName}
     $DRY_RUN_CMD ${lib.getExe pkgs.python3} ${upsertIni} "$_albert_cfg" widgetsboxmodel lightTheme ${lib.escapeShellArg themeName}

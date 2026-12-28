@@ -3,6 +3,7 @@
 # (re-symlinks Nix-wrapped Dolphin, clears stale Electron locks / stock overwrites).
 # See https://github.com/lytedev/slippi-nix
 {
+  config,
   lib,
   pkgs,
   slippi-nix-src,
@@ -16,6 +17,8 @@
   # (the coredumps that got #217 reverted in #218). Instead we register over
   # D-Bus from the wrapper, which runs outside the sandbox. A no-op on hosts
   # without gamemode (Theseus): no registration, no gamemode closure.
+  keepIso = config.slippi-launcher.isoPath == "";
+
   useGamemode = nixosConfig != null && (nixosConfig.programs.gamemode.enable or false);
 
   # Upstream pins versions in nvfetcher's _sources and passes each package its `source`.
@@ -84,7 +87,8 @@
 in {
   slippi-launcher = {
     enable = true;
-    # Set your NTSC Melee ISO path here, or via the launcher UI (merged on next activation).
+    # Set your NTSC Melee ISO path here, or via the launcher UI (kept across activations
+    # while this stays "", by slippiKeepIsoPath below).
     isoPath = lib.mkDefault "";
   };
 
@@ -129,4 +133,17 @@ in {
     done
     rm -f "$slippi_dir/netplay/Slippi_Online-x86_64.AppImage.zsync" || true
   '';
+
+  # Upstream's settings merge lets Nix win, so an empty isoPath would blank the ISO
+  # picked in the launcher UI on every switch. Save it before the merge, restore after.
+  home.activation.slippiSaveIsoPath = lib.mkIf keepIso (lib.hm.dag.entryBefore ["slippiLauncherSettings"] ''
+    _slippi_iso="$(${lib.getExe pkgs.jq} -r '.settings.isoPath // ""' "$HOME/.config/Slippi Launcher/Settings" 2>/dev/null || true)"
+  '');
+  home.activation.slippiKeepIsoPath = lib.mkIf keepIso (lib.hm.dag.entryAfter ["slippiLauncherSettings"] ''
+    _slippi_settings="$HOME/.config/Slippi Launcher/Settings"
+    if [ -n "''${_slippi_iso:-}" ] && [ -f "$_slippi_settings" ]; then
+      ${lib.getExe pkgs.jq} --arg iso "$_slippi_iso" '.settings.isoPath = $iso' "$_slippi_settings" > "$_slippi_settings.tmp" \
+        && mv "$_slippi_settings.tmp" "$_slippi_settings"
+    fi
+  '');
 }
