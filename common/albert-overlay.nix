@@ -3,7 +3,15 @@
 {unstablePkgs, ...}: {
   nixpkgs.overlays = [
     (final: prev: {
-      albert = unstablePkgs.albert;
+      # shortcut: 35.2.0 misses `#include <QFileInfo>` and fails against newer Qt;
+      # drop the postPatch once unstable ships a release that builds.
+      albert = unstablePkgs.albert.overrideAttrs (old: {
+        postPatch =
+          (old.postPatch or "")
+          + ''
+            sed -i '1i #include <QFileInfo>' src/icon/filetypeicon.cpp
+          '';
+      });
     })
   ];
 }
