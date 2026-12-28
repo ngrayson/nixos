@@ -17,6 +17,7 @@
     ./docker.nix
     ./obs.nix
     ./lan.nix
+    ./yubikey.nix
   ];
 
   networking.hostName = "Tawa";
