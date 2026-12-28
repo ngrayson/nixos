@@ -6,6 +6,7 @@ import { formatTime, useTimeFormat } from "../lib/timeFormat.js";
 
 const FORECAST_DAYS = 7;
 const STRIP_DAYS = 4;
+const HOURLY_HOURS = 12;
 
 function tempUnit(weather) {
   const u = String(weather.temperatureUnit || "F").toUpperCase();
@@ -80,6 +81,13 @@ function fmtClock(iso, hour12) {
   return formatTime(new Date(iso), { hour12 });
 }
 
+// hourly.time is the location's wall clock with no offset, so new Date() reads
+// it as browser-local and prints that hour unchanged; utcDay() would shift it.
+function fmtHour(iso, hour12) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", hour12 });
+}
+
 function fmtDeg(value) {
   if (value == null || isNaN(value)) return "—";
   return `${Math.round(value)}°`;
@@ -131,6 +139,9 @@ function loadPlace(loc, unit) {
     "&daily=sunrise,sunset,moonrise,moonset,moon_phase" +
     ",temperature_2m_max,temperature_2m_min,weather_code" +
     ",precipitation_probability_max,wind_speed_10m_max" +
+    "&hourly=temperature_2m,weather_code,precipitation_probability" +
+    "&forecast_hours=" +
+    HOURLY_HOURS +
     "&forecast_days=" +
     FORECAST_DAYS +
     "&temperature_unit=" +
@@ -227,9 +238,35 @@ function ForecastStrip({ daily, unit }) {
   );
 }
 
+function HourlyStrip({ hourly, unit, hour12 }) {
+  const times = hourly.time || [];
+  const count = Math.min(HOURLY_HOURS, times.length);
+  if (!count) return null;
+  const hours = [];
+  for (let i = 0; i < count; i += 1) {
+    const temp = at(hourly.temperature_2m, i);
+    const code = at(hourly.weather_code, i);
+    const precip = at(hourly.precipitation_probability, i);
+    hours.push(
+      <li key={times[i]}>
+        <span className="forecast-hour">{i === 0 ? "Now" : fmtHour(times[i], hour12)}</span>
+        <Icon code={weatherIcon(code)} />
+        <span className={tempTone(temp, unit) || undefined}>{fmtDeg(temp)}</span>
+        <span className="forecast-precip">{precip == null ? "—" : `${Math.round(precip)}%`}</span>
+      </li>,
+    );
+  }
+  return (
+    <ul className="forecast-hours" aria-label={`${count}-hour forecast`}>
+      {hours}
+    </ul>
+  );
+}
+
 function ForecastModal({ place, unit, aqi, onClose }) {
   const { hour12 } = useTimeFormat();
   const daily = (place.forecast && place.forecast.daily) || {};
+  const hourly = (place.forecast && place.forecast.hourly) || {};
   const times = daily.time || [];
   const name = place.loc.name || "Location";
   const pollutants = (aqi && aqi.pollutants) || [];
@@ -280,6 +317,7 @@ function ForecastModal({ place, unit, aqi, onClose }) {
           AirNow
         </a>
       </p>
+      <HourlyStrip hourly={hourly} unit={unit} hour12={hour12} />
       <ul className="forecast-days">
         {times.map((iso, i) => {
           const hi = at(daily.temperature_2m_max, i);

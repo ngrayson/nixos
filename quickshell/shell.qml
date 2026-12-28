@@ -43,6 +43,15 @@ ShellRoot {
 	// Set before a user-initiated kbd read so the startup/silent read does not flash the OSD.
 	property bool kbdFeedbackPending: false
 	readonly property int topBarHeight: 32
+	// Tawa wants a gap above the bar on the main monitor only; /etc/hostname is
+	// the host signal so the shared QML needs no per-host Nix plumbing.
+	FileView {
+		id: hostnameFile
+		path: "/etc/hostname"
+		blockLoading: true
+		printErrors: false
+	}
+	readonly property bool isTawa: hostnameFile.text().trim() === "Tawa"
 
 	// Desktops still expose a DisplayDevice, it just is not a laptop battery, so the pill hides
 	// itself at runtime and this file stays host-agnostic (unlike the fastfetch battery fragment).
@@ -135,17 +144,31 @@ ShellRoot {
 	readonly property var micSource: Pipewire.defaultAudioSource
 	readonly property bool micPresent: micSource !== null && micSource.ready && micSource.audio !== null
 	readonly property bool micMuted: micPresent && micSource.audio.muted
-	readonly property bool micActive: micPresent && micLinkTracker.linkGroups.length > 0
+	// A program capturing from ANY source, not links on the default one: the
+	// echo-cancel filter (profiles/workstation.nix) keeps echo-cancel-capture
+	// linked to the raw mic 24/7, and apps on "Echo-cancelled mic" capture from
+	// echo-cancel-source, which is not the default source. Level meters
+	// (pavucontrol) are capture streams too, flagged stream.monitor; reading that
+	// needs the node bound, hence the tracker below. A corked (app-muted) stream
+	// still counts as in use.
+	readonly property var captureStreams: Pipewire.nodes.values.filter(n => n.type === PwNodeType.AudioInStream && !n.name.startsWith("echo-cancel"))
+	// Who is recording, for the tooltip. The binary beats application.name, which
+	// Electron/Chromium report as "WEBRTC VoiceEngine"; Nix wraps it as .Discord-wrapped.
+	readonly property var micUsers: [...new Set(captureStreams.filter(n => n.ready && String(n.properties["stream.monitor"]) !== "true").map(n => {
+			const bin = n.properties["application.process.binary"];
+			return bin ? String(bin).replace(/^\./, "").replace(/-wrapped$/, "") : (n.properties["application.name"] || n.name);
+		}))]
+	readonly property bool micActive: micPresent && micUsers.length > 0
+	readonly property bool micMutedInUse: micMuted && micActive
+	onMicMutedInUseChanged: if (micMutedInUse) micMutedNotify.restart()
 
 	PwObjectTracker {
 		// PwNode.audio properties are invalid until their parent node is bound.
 		objects: shellRoot.micSource ? [shellRoot.micSource] : []
 	}
 
-	PwNodeLinkTracker {
-		id: micLinkTracker
-		// Tracks capture streams attached to the default input, excluding monitors.
-		node: shellRoot.micSource
+	PwObjectTracker {
+		objects: shellRoot.captureStreams
 	}
 
 	function micIcon(): string {
@@ -748,7 +771,7 @@ ShellRoot {
 		if (micMuted)
 			lines.push("Microphone muted");
 		else if (micActive)
-			lines.push("Microphone in use");
+			lines.push("Microphone in use: " + micUsers.join(", "));
 		else
 			lines.push("Microphone ready");
 		lines.push("Left-click: mute/unmute");
@@ -908,6 +931,15 @@ ShellRoot {
 			"Power Profile", powerProfileLabel()
 		];
 		profileNotify.running = true;
+	}
+
+	function notifyMicMutedInUse(): void {
+		micMutedNotifyProc.command = [
+			"notify-send", "-e", "-a", "Microphone",
+			"-h", "string:x-dunst-stack-tag:qs-mic-muted",
+			"Microphone muted", micUsers.join(", ") + " is listening, but the mic is muted"
+		];
+		micMutedNotifyProc.running = true;
 	}
 
 	function networkIcon(): string {
@@ -1399,6 +1431,18 @@ ShellRoot {
 		running: false
 	}
 
+	Timer {
+		id: micMutedNotify
+		interval: 1500 // PipeWire streams flicker while an app negotiates; only toast if still true
+		repeat: false
+		onTriggered: if (shellRoot.micMutedInUse) shellRoot.notifyMicMutedInUse()
+	}
+
+	Process {
+		id: micMutedNotifyProc
+		running: false
+	}
+
 	Process {
 		id: readBrightness
 		running: false
@@ -1802,6 +1846,8 @@ ShellRoot {
 			anchors.left: true
 			anchors.right: true
 			implicitHeight: shellRoot.topBarHeight
+			// Same-edge margin counts toward the exclusive zone, so windows drop too.
+			margins.top: shellRoot.isTawa && isCenterScreen ? 20 : 0
 			// Deliberately transparent so the wallpaper shows through: every
 			// cluster (tray, status, media, workspaces, clock) carries its own
 			// Theme.surface pill, so nothing sits bare on the wallpaper.
