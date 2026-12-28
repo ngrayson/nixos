@@ -18,10 +18,12 @@
   # without gamemode (Theseus): no registration, no gamemode closure.
   useGamemode = nixosConfig != null && (nixosConfig.programs.gamemode.enable or false);
 
-  slippi-launcher-base = pkgs.callPackage "${slippi-nix-src}/packages/slippi-launcher.nix" {};
-  slippi-netplay = pkgs.callPackage "${slippi-nix-src}/packages/slippi-netplay.nix" {};
-  slippi-netplay-beta = pkgs.callPackage "${slippi-nix-src}/packages/slippi-netplay-beta.nix" {};
-  slippi-playback = pkgs.callPackage "${slippi-nix-src}/packages/slippi-playback.nix" {};
+  # Upstream pins versions in nvfetcher's _sources and passes each package its `source`.
+  sources = pkgs.callPackage "${slippi-nix-src}/_sources/generated.nix" {};
+  slippi-launcher-base = pkgs.callPackage "${slippi-nix-src}/packages/slippi-launcher.nix" {source = sources.launcher;};
+  slippi-netplay = pkgs.callPackage "${slippi-nix-src}/packages/slippi-netplay.nix" {source = sources.netplay;};
+  slippi-netplay-beta = pkgs.callPackage "${slippi-nix-src}/packages/slippi-netplay-beta.nix" {source = sources.netplay-beta;};
+  slippi-playback = pkgs.callPackage "${slippi-nix-src}/packages/slippi-playback.nix" {source = sources.playback;};
 
   slippi-launcher-desktop = pkgs.callPackage "${slippi-nix-src}/packages/slippi-launcher-desktop.nix" {
     inherit (pkgs) formats;
@@ -102,8 +104,10 @@ in {
     };
   };
 
-  # Before HM link generation, remove stock files that would clobber home.file symlinks.
-  home.activation.slippiRemoveStockDolphin = lib.hm.dag.entryBefore ["linkGeneration"] ''
+  # Before HM's clobber check, remove anything at these paths that is not HM's own
+  # link: stock auto-update files, and the launcher's own store symlinks (it
+  # re-seeds them at startup), which newer HM refuses to overwrite.
+  home.activation.slippiRemoveStockDolphin = lib.hm.dag.entryBefore ["checkLinkTargets"] ''
     slippi_dir="$HOME/.config/Slippi Launcher"
     for rel in \
       netplay/Slippi_Online-x86_64.AppImage \
@@ -114,7 +118,12 @@ in {
       playback/Sys
     do
       p="$slippi_dir/$rel"
-      if [ -e "$p" ] && [ ! -L "$p" ]; then
+      if [ -L "$p" ]; then
+        case "$(readlink "$p")" in
+          */home-manager-files/*) ;;
+          *) rm -f "$p" ;;
+        esac
+      elif [ -e "$p" ]; then
         rm -rf "$p"
       fi
     done
