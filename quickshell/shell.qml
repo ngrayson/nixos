@@ -43,6 +43,15 @@ ShellRoot {
 	// Set before a user-initiated kbd read so the startup/silent read does not flash the OSD.
 	property bool kbdFeedbackPending: false
 	readonly property int topBarHeight: 32
+	// Tawa wants a gap above the bar on the main monitor only; /etc/hostname is
+	// the host signal so the shared QML needs no per-host Nix plumbing.
+	FileView {
+		id: hostnameFile
+		path: "/etc/hostname"
+		blockLoading: true
+		printErrors: false
+	}
+	readonly property bool isTawa: hostnameFile.text().trim() === "Tawa"
 
 	// Desktops still expose a DisplayDevice, it just is not a laptop battery, so the pill hides
 	// itself at runtime and this file stays host-agnostic (unlike the fastfetch battery fragment).
@@ -1837,6 +1846,8 @@ ShellRoot {
 			anchors.left: true
 			anchors.right: true
 			implicitHeight: shellRoot.topBarHeight
+			// Same-edge margin counts toward the exclusive zone, so windows drop too.
+			margins.top: shellRoot.isTawa && isCenterScreen ? 20 : 0
 			// Deliberately transparent so the wallpaper shows through: every
 			// cluster (tray, status, media, workspaces, clock) carries its own
 			// Theme.surface pill, so nothing sits bare on the wallpaper.
