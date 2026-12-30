@@ -362,6 +362,7 @@ in {
       pkgs.audacity
       pkgs.zip
       pkgs.ffmpeg
+      pkgs.blender
     ]);
 
   environment = {
